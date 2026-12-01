@@ -175,7 +175,9 @@ public static class AppUpdates
         string script = Path.Combine(Path.GetTempPath(), $"YouTubeMusicDownloader-update-{Guid.NewGuid():N}.ps1");
         File.WriteAllText(script, InstallerScript(), new UTF8Encoding(true));
         var start = new ProcessStartInfo("powershell.exe") {
-            UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
+            UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+            // Never inherit the app folder as working directory: that would lock it and block the swap.
+            WorkingDirectory = Path.GetTempPath()
         };
         foreach (string arg in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
                      "-WaitPid", Environment.ProcessId.ToString(), "-Package", package, "-Target", installFolder })

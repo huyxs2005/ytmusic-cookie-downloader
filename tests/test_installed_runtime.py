@@ -15,7 +15,9 @@ class InstalledRuntimeTests(unittest.TestCase):
         )
 
     def test_frozen_application_dir_and_cookie_path_use_executable_folder(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory() as raw_temp_dir:
+            # resolve() expands 8.3 short names such as C:\Users\RUNNER~1 used on CI runners.
+            temp_dir = str(Path(raw_temp_dir).resolve())
             executable = Path(temp_dir) / "YouTubeMusicDownloader.exe"
             with (
                 patch.object(downloader.sys, "frozen", True, create=True),
