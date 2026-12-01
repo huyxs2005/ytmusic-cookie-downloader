@@ -86,8 +86,17 @@ jobs:
         if: steps.bump.outputs.changed == 'true'
         id: ffmpeg
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip'
+          # BtbN renames assets as FFmpeg releases (n9.0 -> n9.1 ...); take the newest stable LGPL shared build.
+          $assets = gh release view latest -R BtbN/FFmpeg-Builds --json assets --jq '.assets[].name'
+          $name = $assets | Where-Object { $_ -match '^ffmpeg-n(\d+)\.(\d+)-latest-win64-lgpl-shared-[\d.]+\.zip$' } |
+            Sort-Object { [version]("{0}.{1}" -f ($_ -replace '^ffmpeg-n(\d+)\.(\d+).*', '$1'), ($_ -replace '^ffmpeg-n(\d+)\.(\d+).*', '$2')) } -Descending |
+            Select-Object -First 1
+          if (-not $name) { throw 'No stable win64 LGPL shared FFmpeg build found.' }
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$name"
+          $branch = $name -replace '^ffmpeg-n(\d+\.\d+).*', '$1'
           $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
           Invoke-WebRequest -Uri $url -OutFile $zip
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -95,7 +104,7 @@ jobs:
           Expand-Archive $zip -DestinationPath $dest
           $bin = (Get-ChildItem $dest -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
           $origin = @"
-          FFmpeg 9.0 branch, Windows x64 LGPL shared build by BtbN.
+          FFmpeg $branch branch, Windows x64 LGPL shared build by BtbN.
 
           Source/build recipes: https://github.com/BtbN/FFmpeg-Builds
           Downloaded asset: $url
