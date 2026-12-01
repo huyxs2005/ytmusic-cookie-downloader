@@ -227,6 +227,30 @@ internal static class Program
                 Call(window,"ShowPage",false);
                 Field<CheckBox>(window,"CustomOrderToggle").IsChecked=false;
                 Check(grid.CanUserSortColumns && view.Cast<SongRow>().First().VideoId=="a","Disabling custom order should restore YouTube order and column sorting");
+                // Updates, version label and download notifications.
+                Check(Field<TextBlock>(window,"VersionText").Text=="Version "+AppUpdates.CurrentLabel && AppUpdates.Current>new Version(2,2,8),"Sidebar should show the app version");
+                Check(Field<Wpf.Ui.Controls.Button>(window,"UpdateButton").Content as string=="Check for updates","Sidebar should offer Check for updates");
+                Check(AppUpdates.InstallFolder==null,"Test builds are not a portable install and must not self-update");
+                Check(AppUpdates.ParseVersion("v2.10.0")>AppUpdates.ParseVersion("2.9.9") && AppUpdates.ParseVersion("2.3.0+abc")==new Version(2,3,0) && AppUpdates.ParseVersion("nope")==null,"Versions should compare numerically and ignore build metadata");
+                string releaseJson="""{"tag_name":"v9.1.0","html_url":"https://github.com/r/releases/tag/v9.1.0","assets":[{"name":"YouTubeMusicDownloader-Desktop-v9.1.0-win-x64-extract.exe","browser_download_url":"https://x/e.exe"},{"name":"YouTubeMusicDownloader-Desktop-v9.1.0-win-x64.zip","browser_download_url":"https://x/a.zip"},{"name":"YouTubeMusicDownloader-Desktop-v9.1.0-win-x64.zip.sha256","browser_download_url":"https://x/a.zip.sha256"}]}""";
+                var release=AppUpdates.ParseRelease(releaseJson);
+                Check(release!=null && release.ZipUrl=="https://x/a.zip" && release.ChecksumUrl=="https://x/a.zip.sha256" && release.Label=="v9.1.0" && AppUpdates.IsNewer(release),"Latest release should resolve to the portable ZIP and its checksum");
+                Check(AppUpdates.ParseRelease(releaseJson.Replace("\"tag_name\"","\"prerelease\":true,\"tag_name\""))==null && AppUpdates.ParseRelease("""{"tag_name":"v9.1.0","assets":[]}""")==null,"Prereleases and releases without a verified ZIP are ignored");
+                Check(AppUpdates.ExpectedChecksum(new string('A',64)+"  file.zip\n")==new string('a',64),"Checksum file should yield its hash");
+                try { AppUpdates.ExpectedChecksum("not-a-hash file.zip"); Check(false,"Invalid checksum files must be rejected"); } catch (InvalidDataException) { checks++; }
+                string updateTemp=Path.Combine(Path.GetTempPath(),"ytmd-update-check-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(Path.Combine(updateTemp,"YouTubeMusicDownloader-Desktop","app"));
+                File.WriteAllText(Path.Combine(updateTemp,"YouTubeMusicDownloader-Desktop","YouTubeMusicDownloader.Desktop.exe"),"");
+                Check(AppUpdates.FindPackage(updateTemp)==null,"A package without the app executable is incomplete");
+                File.WriteAllText(Path.Combine(updateTemp,"YouTubeMusicDownloader-Desktop","app","YouTubeMusicDownloader.Desktop.exe"),"");
+                Check(AppUpdates.FindPackage(updateTemp)==Path.Combine(updateTemp,"YouTubeMusicDownloader-Desktop"),"Extracted release folder should be found");
+                Directory.Delete(updateTemp,true);
+                Check(AppUpdates.InstallerScript().Contains("app.previous") && AppUpdates.InstallerScript().Contains("Rename-Item -LiteralPath $previous -NewName 'app'"),"Installer must keep the old app until the new one is in place");
+                var notifier=Field<DownloadNotifier>(window,"notifier");
+                notifier.Notify("Desktop checks","Notification test");
+                Check((bool)typeof(DownloadNotifier).GetField("added",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(notifier)!,"Windows should accept the download notification");
+                notifier.Dispose();
+                Check(DownloadNotifier.Summary(3,0)=="3 songs downloaded." && DownloadNotifier.Summary(1,0)=="1 song downloaded." && DownloadNotifier.Summary(2,1).Contains("1 failed") && DownloadNotifier.Summary(0,0).Contains("No new songs"),"Notification text should summarize the result");
                 File.WriteAllText(report,$"PASS: {checks} WPF and bridge checks.");
                 verified = true;
                 if (args.Contains("--large")) {
