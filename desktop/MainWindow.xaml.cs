@@ -101,6 +101,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         VersionText.Text = "Version " + AppUpdates.CurrentLabel;
         ShowPreviousUpdateError();
         // Only installed portable builds check on their own; source runs and tests stay offline.
+        // A newer release is required: old builds carry an old yt-dlp that YouTube soon breaks.
         if (AppUpdates.InstallFolder != null) Loaded += async (_, _) => await CheckForUpdatesAsync(userRequested: false);
     }
     private readonly DownloadNotifier notifier;
@@ -123,17 +124,19 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (updating) return;
         updating = true;
+        // The startup check keeps the window locked until it knows whether an update is required.
+        bool lockWindow = !userRequested && !busy;
+        if (lockWindow) SetBusy(true);
         UpdateButton.IsEnabled = false;
         UpdateButton.Content = "Checking…";
+        UpdateRelease? install = null;
         try {
             availableUpdate = await AppUpdates.FetchLatestAsync();
             if (availableUpdate != null && AppUpdates.IsNewer(availableUpdate)) {
                 UpdateButton.Content = $"Update to {availableUpdate.Label}";
                 UpdateButton.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
                 VersionText.Text = $"Version {AppUpdates.CurrentLabel} · {availableUpdate.Label} available";
-                if (userRequested) await InstallUpdateAsync(availableUpdate);
-                else notifications.Show("Update available", $"{availableUpdate.Label} is ready. Select Update in the sidebar to install it.",
-                    Wpf.Ui.Controls.ControlAppearance.Secondary, null, TimeSpan.FromSeconds(6));
+                install = availableUpdate;
             } else {
                 UpdateButton.Content = "Check for updates";
                 if (userRequested) notifications.Show("You're up to date", $"{AppUpdates.CurrentLabel} is the latest version.",
@@ -146,9 +149,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         } finally {
             updating = false;
             UpdateButton.IsEnabled = true;
+            if (lockWindow) SetBusy(false);
         }
+        if (install != null) await InstallUpdateAsync(install, required: !userRequested);
     }
-    private async Task InstallUpdateAsync(UpdateRelease release)
+    /// <summary>Installs <paramref name="release"/>. When <paramref name="required"/>, the only alternative is quitting the app.</summary>
+    private async Task InstallUpdateAsync(UpdateRelease release, bool required = false)
     {
         string? folder = AppUpdates.InstallFolder;
         if (folder == null) { AppUpdates.OpenReleasePage(release.PageUrl); return; }
@@ -158,13 +164,25 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 CloseButtonText = "OK" }.ShowDialogAsync();
             return;
         }
-        var confirm = new Wpf.Ui.Controls.MessageBox {
-            Owner = this, Title = $"Install {release.Label}?",
-            Content = $"The app downloads {release.Label} (about 150 MB), checks it, closes, swaps in the new version and reopens.\n\nYour cookies.txt and playlist folders are kept.",
-            PrimaryButtonText = "Update and restart", CloseButtonText = "Not now"
-        };
-        if (await confirm.ShowDialogAsync() != Wpf.Ui.Controls.MessageBoxResult.Primary) return;
+        var confirm = required
+            ? new Wpf.Ui.Controls.MessageBox {
+                Owner = this, Title = "Update required",
+                Content = $"{release.Label} is available and must be installed before you can keep using the app " +
+                    $"(you have {AppUpdates.CurrentLabel}). Older versions use an older yt-dlp, which stops working when YouTube changes.\n\n" +
+                    "The app downloads the update (about 150 MB), checks it, swaps it in and reopens. Your cookies.txt and playlist folders are kept.",
+                PrimaryButtonText = "Update and restart", CloseButtonText = "Quit"
+            }
+            : new Wpf.Ui.Controls.MessageBox {
+                Owner = this, Title = $"Install {release.Label}?",
+                Content = $"The app downloads {release.Label} (about 150 MB), checks it, closes, swaps in the new version and reopens.\n\nYour cookies.txt and playlist folders are kept.",
+                PrimaryButtonText = "Update and restart", CloseButtonText = "Not now"
+            };
+        if (await confirm.ShowDialogAsync() != Wpf.Ui.Controls.MessageBoxResult.Primary) {
+            if (required) Application.Current.Shutdown();
+            return;
+        }
         if (busy) return;
+        string? failure = null;
         updating = true;
         SetBusy(true);
         UpdateButton.IsEnabled = false;
@@ -181,18 +199,29 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             Application.Current.Shutdown();
         } catch (Exception error) {
             try { Directory.Delete(Path.Combine(folder, AppUpdates.StagingFolderName), recursive: true); } catch (Exception) { }
+            failure = error.Message;
             StatusText.Text = "Update failed: " + error.Message;
             UpdateButton.Content = $"Update to {release.Label}";
-            await new Wpf.Ui.Controls.MessageBox { Owner = this, Title = "Update failed",
-                Content = error.Message + "\n\nNothing was changed. You can also download the release from GitHub.",
-                PrimaryButtonText = "Open GitHub", CloseButtonText = "Close" }.ShowDialogAsync()
-                .ContinueWith(t => { if (t.Result == Wpf.Ui.Controls.MessageBoxResult.Primary) AppUpdates.OpenReleasePage(release.PageUrl); },
-                    TaskScheduler.FromCurrentSynchronizationContext());
         } finally {
             updating = false;
             UpdateButton.IsEnabled = true;
             if (busy) SetBusy(false);
         }
+        if (failure == null) return;
+        if (required) {
+            var retry = await new Wpf.Ui.Controls.MessageBox { Owner = this, Title = "Update failed",
+                Content = failure + "\n\nNothing was changed. This version can't be used until it is updated. " +
+                    "You can try again, or download the release from GitHub and unzip it over this folder.",
+                PrimaryButtonText = "Try again", SecondaryButtonText = "Open GitHub", CloseButtonText = "Quit" }.ShowDialogAsync();
+            if (retry == Wpf.Ui.Controls.MessageBoxResult.Primary) { await InstallUpdateAsync(release, required: true); return; }
+            if (retry == Wpf.Ui.Controls.MessageBoxResult.Secondary) AppUpdates.OpenReleasePage(release.PageUrl);
+            Application.Current.Shutdown();
+            return;
+        }
+        if (await new Wpf.Ui.Controls.MessageBox { Owner = this, Title = "Update failed",
+                Content = failure + "\n\nNothing was changed. You can also download the release from GitHub.",
+                PrimaryButtonText = "Open GitHub", CloseButtonText = "Close" }.ShowDialogAsync() == Wpf.Ui.Controls.MessageBoxResult.Primary)
+            AppUpdates.OpenReleasePage(release.PageUrl);
     }
 
     private bool MatchesFilter(object item)
