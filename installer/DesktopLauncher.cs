@@ -6,8 +6,8 @@ using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("YouTube Music Downloader")]
 [assembly: AssemblyDescription("Launch YouTube Music Downloader")]
-[assembly: AssemblyVersion("2.2.7.0")]
-[assembly: AssemblyFileVersion("2.2.7.0")]
+[assembly: AssemblyVersion("2.2.8.0")]
+[assembly: AssemblyFileVersion("2.2.8.0")]
 
 internal static class DesktopLauncher
 {
