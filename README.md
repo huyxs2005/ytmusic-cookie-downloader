@@ -22,21 +22,22 @@ It does not get around paywalls or country blocks: it can only download what you
 - **Only downloads what's missing.** Songs already in the folder are reused, so updating a 900-song playlist downloads just the new ones.
 - **Recognizes your old files.** Songs copied from a phone are matched even if their names differ slightly, such as `A & B` vs `A, B`.
 - **Protects your account.** The first song starts right away; later songs are paced so long downloads don't hammer YouTube.
-- **Tagged and ready:** title, artist, album, track number and cover art are embedded in every file.
+- **Tagged and ready:** title, artist, album, track number and full-resolution cover art (the original album artwork, or the 1280×720 video thumbnail) are embedded in every file.
+- **Notified when done:** Windows shows a notification when a download finishes, with how many songs downloaded or failed.
 
 ## Installation
 
 ### 1. Download the Windows app
 
-**[Download YouTube Music Downloader v2.2.8 — Extract & open folder](https://github.com/huyxs2005/ytmusic-cookie-downloader/releases/download/v2.2.8/YouTubeMusicDownloader-Desktop-v2.2.8-win-x64-extract.exe)**
+**[Download YouTube Music Downloader v2.3.0 — Extract & open folder](https://github.com/huyxs2005/ytmusic-cookie-downloader/releases/download/v2.3.0/YouTubeMusicDownloader-Desktop-v2.3.0-win-x64-extract.exe)**
 
-Prefer a regular archive? Download the **[portable ZIP](https://github.com/huyxs2005/ytmusic-cookie-downloader/releases/download/v2.2.8/YouTubeMusicDownloader-Desktop-v2.2.8-win-x64.zip)** instead. Both downloads contain the same app.
+Prefer a regular archive? Download the **[portable ZIP](https://github.com/huyxs2005/ytmusic-cookie-downloader/releases/download/v2.3.0/YouTubeMusicDownloader-Desktop-v2.3.0-win-x64.zip)** instead. Both downloads contain the same app.
 
 Choose a Windows app download from [Releases](https://github.com/huyxs2005/ytmusic-cookie-downloader/releases/latest), not the automatically generated **Source code** downloads.
 
 The package includes the app, .NET runtime, Python download engine, FFmpeg, and FFprobe. **You do not need to install Python, .NET, Git, or FFmpeg separately. No CMD commands or BAT files are needed to open the app.**
 
-This package is for 64-bit Windows. The older v1.0 installer is the command-line edition; v2.2.8 is the WPF-UI desktop edition.
+This package is for 64-bit Windows. The older v1.0 installer is the command-line edition; v2.3.0 is the WPF-UI desktop edition.
 
 ### 2. Extract and open it
 
@@ -45,7 +46,7 @@ This package is for 64-bit Windows. The older v1.0 installer is the command-line
 3. Press **Extract**. When it finishes, the inner **YouTubeMusicDownloader-Desktop** folder opens automatically.
 4. Double-click **YouTubeMusicDownloader.Desktop.exe** inside that folder.
 
-For example, choosing `D:\` extracts to `D:\YouTubeMusicDownloader-Desktop-v2.2.8-win-x64\YouTubeMusicDownloader-Desktop` and opens that inner folder directly. The extractor does not start the app automatically.
+For example, choosing `D:\` extracts to `D:\YouTubeMusicDownloader-Desktop-v2.3.0-win-x64\YouTubeMusicDownloader-Desktop` and opens that inner folder directly. The extractor does not start the app automatically.
 
 **Using the ZIP instead:** right-click it, choose **Extract All**, then open **YouTubeMusicDownloader-Desktop** inside the destination. Windows decides which folder opens after ZIP extraction; the optional extractor above opens the inner app folder for you.
 
@@ -61,7 +62,7 @@ YouTubeMusicDownloader-Desktop/
 
 Keep the `app` subfolder beside the EXE. The root EXE is a small launcher using the .NET Framework included with supported Windows versions. The app's own runtime, download engine, tools, licenses, and this guide stay inside `app`. Your private `cookies.txt` can stay beside the launcher.
 
-The app is unsigned, so Windows may show an unknown-publisher warning. Download it from this repository's official release page. A [SHA-256 checksum](https://github.com/huyxs2005/ytmusic-cookie-downloader/releases/download/v2.2.8/YouTubeMusicDownloader-Desktop-v2.2.8-win-x64.zip.sha256) is provided with the release.
+The app is unsigned, so Windows may show an unknown-publisher warning. Download it from this repository's official release page. A [SHA-256 checksum](https://github.com/huyxs2005/ytmusic-cookie-downloader/releases/download/v2.3.0/YouTubeMusicDownloader-Desktop-v2.3.0-win-x64.zip.sha256) is provided with the release.
 
 ### 3. Add your cookies.txt file
 
@@ -219,13 +220,19 @@ To update a phone, copy the new audio into its existing playlist folder and repl
 
 ## Update to a newer release
 
-1. Let any download finish, then close the app.
-2. Download the new desktop ZIP from [Releases](https://github.com/huyxs2005/ytmusic-cookie-downloader/releases/latest).
-3. Extract it into a new folder.
-4. Copy your private `cookies.txt` beside the new EXE, or reuse your remembered cookie-file location.
-5. Open the new EXE and choose your existing music folder when scanning.
+The sidebar shows your app version. The app checks GitHub when it opens; when a newer release exists the sidebar button changes to **Update to vX.Y.Z**.
 
-Keep your existing music folders and manifests. You do not need to clone the repository, install development tools, or redownload existing songs.
+1. Let any download finish.
+2. Select **Check for updates** (or **Update to vX.Y.Z**) at the bottom of the sidebar, then **Update and restart**.
+3. The app downloads the new portable ZIP (about 150 MB), verifies its SHA-256 checksum, closes, swaps in the new `app` folder and launcher, and reopens.
+
+Your `cookies.txt`, playlist folders, manifests and M3U8 files stay where they are. If anything fails, the previous version is restored and the reason is shown the next time the app opens.
+
+To update by hand instead, download the ZIP from [Releases](https://github.com/huyxs2005/ytmusic-cookie-downloader/releases/latest), extract it, copy your `cookies.txt` beside the new EXE, and choose your existing music folder when scanning.
+
+### Automatic engine updates
+
+YouTube regularly changes how songs are delivered, and the bundled yt-dlp has to keep up. A GitHub Actions workflow (`.github/workflows/auto-update-ytdlp.yml`) checks PyPI every 6 hours. When yt-dlp publishes a new stable release it pins it, runs the Python tests and desktop checks, builds the portable app, pushes the change to `main` and publishes a new patch release. The in-app update button then installs it. Start it manually from the Actions tab with **dry run** to build and test without releasing.
 
 ## Troubleshooting
 
@@ -245,7 +252,7 @@ Keep your existing music folders and manifests. You do not need to clone the rep
 To check the ZIP's checksum, open CMD in the folder containing your download and run:
 
 ```cmd
-certutil -hashfile YouTubeMusicDownloader-Desktop-v2.2.8-win-x64.zip SHA256
+certutil -hashfile YouTubeMusicDownloader-Desktop-v2.3.0-win-x64.zip SHA256
 ```
 
 Compare the result with the release's `.sha256` file.
@@ -278,8 +285,8 @@ Close the source-build app and run these commands from the project folder in CMD
 
 ```cmd
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\installer\build-desktop.ps1" -Python ".\.venv\Scripts\python.exe"
-.venv\Scripts\python.exe installer\package-desktop.py dist\YouTubeMusicDownloader-Desktop --version 2.2.8
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\installer\build-extractor.ps1" -ArchivePath ".\dist\releases\YouTubeMusicDownloader-Desktop-v2.2.8-win-x64.zip"
+.venv\Scripts\python.exe installer\package-desktop.py dist\YouTubeMusicDownloader-Desktop --version 2.3.0
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\installer\build-extractor.ps1" -ArchivePath ".\dist\releases\YouTubeMusicDownloader-Desktop-v2.3.0-win-x64.zip"
 ```
 
 FFmpeg and FFprobe must be on `PATH`. A shared FFmpeg build reduces the installed size; its DLLs are copied with the tools. Alternatively, add `-FfmpegDirectory "C:\ffmpeg\bin"` to the build command, using your actual FFmpeg folder. The ZIP and checksum are written to `dist\releases`. Packaging includes only the launcher and `app` subfolder; private cookies and downloaded playlist folders beside the EXE are excluded. It refuses private files inside `app`.

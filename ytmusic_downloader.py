@@ -28,7 +28,7 @@ from yt_dlp.utils import DownloadError
 
 
 MANIFEST_NAME = "playlist_manifest.json"
-APP_VERSION = "2.2.8"
+APP_VERSION = "2.3.0"
 DEFAULT_COOKIES_NAME = "cookies.txt"
 FAILED_DOWNLOADS_NAME = "failed_downloads.txt"
 DOWNLOAD_ERRORS_NAME = "download_errors.log"
@@ -38,7 +38,6 @@ YT_DLP_SLEEP_INTERVAL_SECONDS = 10
 YT_DLP_MAX_SLEEP_INTERVAL_SECONDS = 25
 YT_DLP_RETRIES = 3
 YT_DLP_FRAGMENT_RETRIES = 3
-EMBEDDED_THUMBNAIL_SIZE = 1008
 INVALID_WINDOWS_CHARS = r'<>:"/\|?*'
 RESERVED_WINDOWS_NAMES = {
     "CON",
@@ -658,10 +657,15 @@ def thumbnail_url_candidates(thumbnail_url: str | None) -> list[str]:
         return []
 
     candidates = []
-    for size in [EMBEDDED_THUMBNAIL_SIZE, 800, 544]:
-        larger_url = re.sub(r"=w\d+-h\d+([^?&]*)", rf"=w{size}-h{size}\1", thumbnail_url)
-        larger_url = re.sub(r"=s\d+([^?&]*)", rf"=s{size}\1", larger_url)
-        candidates.append(larger_url)
+    video = re.match(r"(https://i\d*\.ytimg\.com/vi(?:_webp)?/[^/]+)/", thumbnail_url)
+    if video:
+        # Video thumbnails: the 1280x720 source frame first; older uploads may only have smaller ones.
+        base = video.group(1).replace("/vi_webp/", "/vi/")
+        candidates += [f"{base}/{name}" for name in ("maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg")]
+    elif re.search(r"googleusercontent\.com/|ggpht\.com/", thumbnail_url):
+        # Album art: "=s0" asks the image server for the uploaded original instead of a resized copy.
+        original = re.sub(r"=[^/=?&]*$", "", thumbnail_url.split("?", 1)[0]) + "=s0"
+        candidates.append(original)
     candidates.append(thumbnail_url)
 
     unique_candidates = []

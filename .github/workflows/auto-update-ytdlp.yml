@@ -1,0 +1,160 @@
+# Keeps downloads working after YouTube changes: when yt-dlp publishes a new stable release,
+# this pins it, runs every test, builds the portable app, pushes to main and publishes a release.
+# The app's "Check for updates" button then installs it.
+name: Auto-update yt-dlp
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # every 6 hours
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and test the current code without pushing or releasing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-update-ytdlp
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Check PyPI for a newer yt-dlp
+        id: bump
+        shell: pwsh
+        run: |
+          if ($env:DRY_RUN -eq 'true') {
+            # Exercise the full pipeline on the current pins without changing them.
+            python installer/bump-version.py --yt-dlp latest
+            "changed=true" >> $env:GITHUB_OUTPUT
+          } else {
+            python installer/bump-version.py --patch --yt-dlp latest --notes --only-if-ytdlp-newer
+          }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.bump.outputs.changed == 'true'
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install engine dependencies
+        if: steps.bump.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\.venv\Scripts\python.exe -m pip list | Select-String 'yt-dlp|ytmusicapi|pyinstaller'
+
+      - name: Python tests
+        if: steps.bump.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Desktop checks
+        if: steps.bump.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          dotnet build tests\desktop -c Release
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $report = Join-Path $PWD 'desktop-checks.txt'
+          Start-Process -Wait -FilePath 'tests\desktop\bin\Release\net10.0-windows\DesktopChecks.exe' -ArgumentList "`"$report`""
+          Get-Content $report
+          if (-not (Select-String -Path $report -Pattern '^PASS' -Quiet)) { exit 1 }
+
+      - name: Download FFmpeg (BtbN LGPL shared)
+        if: steps.bump.outputs.changed == 'true'
+        id: ffmpeg
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $dest = Join-Path $env:RUNNER_TEMP 'ffmpeg'
+          Expand-Archive $zip -DestinationPath $dest
+          $bin = (Get-ChildItem $dest -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
+          $origin = @"
+          FFmpeg 9.0 branch, Windows x64 LGPL shared build by BtbN.
+
+          Source/build recipes: https://github.com/BtbN/FFmpeg-Builds
+          Downloaded asset: $url
+          Asset SHA-256: $hash
+
+          Only ffmpeg.exe, ffprobe.exe, their shared libraries, and license documentation are bundled.
+          "@
+          Set-Content -Path (Join-Path $bin 'ORIGIN.md') -Value $origin -Encoding utf8
+          "bin=$bin" >> $env:GITHUB_OUTPUT
+
+      - name: Build portable app
+        if: steps.bump.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          $version = '${{ steps.bump.outputs.version }}'
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\build-desktop.ps1 -Python .\.venv\Scripts\python.exe -FfmpegDirectory '${{ steps.ffmpeg.outputs.bin }}'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\.venv\Scripts\python.exe installer\package-desktop.py dist\YouTubeMusicDownloader-Desktop --version $version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\build-extractor.ps1 -ArchivePath ".\dist\releases\YouTubeMusicDownloader-Desktop-v$version-win-x64.zip"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist\releases
+
+      - name: Smoke-test the built engine
+        if: steps.bump.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          # The engine must start and answer over its JSON protocol (YouTube itself blocks CI runners).
+          $engine = 'dist\YouTubeMusicDownloader-Desktop\app\engine\YouTubeMusicEngine.exe'
+          $start = New-Object System.Diagnostics.ProcessStartInfo $engine
+          $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.UseShellExecute = $false
+          $process = [System.Diagnostics.Process]::Start($start)
+          $process.StandardInput.WriteLine('{"action":"smoke-test"}'); $process.StandardInput.Close()
+          $output = $process.StandardOutput.ReadToEnd(); $process.WaitForExit()
+          Write-Host $output
+          if ($output -notmatch 'Unknown desktop action') { throw 'The built engine did not respond.' }
+
+      - name: Push to main and publish the release
+        if: steps.bump.outputs.changed == 'true' && env.DRY_RUN != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ steps.bump.outputs.version }}'
+          $old = '${{ steps.bump.outputs.old_ytdlp }}'; $new = '${{ steps.bump.outputs.new_ytdlp }}'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add requirements.txt README.md ytmusic_downloader.py desktop/YouTubeMusicDownloader.Desktop.csproj installer
+          git commit -m "Update yt-dlp $old -> $new (v$version)" -m "Automated: tests, desktop checks and the portable build passed."
+          git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $assets = Get-ChildItem dist\releases -File | ForEach-Object FullName
+          gh release create "v$version" --target (git rev-parse HEAD) --title "YouTube Music Downloader v$version — yt-dlp $new" --notes-file "installer/RELEASE_NOTES_v$version.md" @assets
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Keep the build when a dry run finishes
+        if: steps.bump.outputs.changed == 'true' && env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run-build
+          path: dist/releases/*.zip
+          retention-days: 3

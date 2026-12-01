@@ -96,6 +96,103 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         SetSort("Position", ListSortDirection.Ascending);
         FolderInput.Text = BackendClient.ApplicationFolder;
         CheckCookies();
+        notifier = new DownloadNotifier(this);
+        Closed += (_, _) => notifier.Dispose();
+        VersionText.Text = "Version " + AppUpdates.CurrentLabel;
+        ShowPreviousUpdateError();
+        // Only installed portable builds check on their own; source runs and tests stay offline.
+        if (AppUpdates.InstallFolder != null) Loaded += async (_, _) => await CheckForUpdatesAsync(userRequested: false);
+    }
+    private readonly DownloadNotifier notifier;
+    private UpdateRelease? availableUpdate;
+    private bool updating;
+    private void ShowPreviousUpdateError()
+    {
+        string? folder = AppUpdates.InstallFolder;
+        string log = folder == null ? "" : Path.Combine(folder, "update-error.log");
+        if (folder == null || !File.Exists(log)) return;
+        try { StatusText.Text = File.ReadAllText(log).Trim() + " You can update again from the sidebar."; File.Delete(log); }
+        catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        if (availableUpdate != null && AppUpdates.IsNewer(availableUpdate)) await InstallUpdateAsync(availableUpdate);
+        else await CheckForUpdatesAsync(userRequested: true);
+    }
+    private async Task CheckForUpdatesAsync(bool userRequested)
+    {
+        if (updating) return;
+        updating = true;
+        UpdateButton.IsEnabled = false;
+        UpdateButton.Content = "Checking…";
+        try {
+            availableUpdate = await AppUpdates.FetchLatestAsync();
+            if (availableUpdate != null && AppUpdates.IsNewer(availableUpdate)) {
+                UpdateButton.Content = $"Update to {availableUpdate.Label}";
+                UpdateButton.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
+                VersionText.Text = $"Version {AppUpdates.CurrentLabel} · {availableUpdate.Label} available";
+                if (userRequested) await InstallUpdateAsync(availableUpdate);
+                else notifications.Show("Update available", $"{availableUpdate.Label} is ready. Select Update in the sidebar to install it.",
+                    Wpf.Ui.Controls.ControlAppearance.Secondary, null, TimeSpan.FromSeconds(6));
+            } else {
+                UpdateButton.Content = "Check for updates";
+                if (userRequested) notifications.Show("You're up to date", $"{AppUpdates.CurrentLabel} is the latest version.",
+                    Wpf.Ui.Controls.ControlAppearance.Secondary, null, TimeSpan.FromSeconds(4));
+            }
+        } catch (Exception error) when (error is System.Net.Http.HttpRequestException or TaskCanceledException or IOException or System.Text.Json.JsonException) {
+            UpdateButton.Content = "Check for updates";
+            if (userRequested) notifications.Show("Could not check for updates", error.Message,
+                Wpf.Ui.Controls.ControlAppearance.Danger, null, TimeSpan.FromSeconds(6));
+        } finally {
+            updating = false;
+            UpdateButton.IsEnabled = true;
+        }
+    }
+    private async Task InstallUpdateAsync(UpdateRelease release)
+    {
+        string? folder = AppUpdates.InstallFolder;
+        if (folder == null) { AppUpdates.OpenReleasePage(release.PageUrl); return; }
+        if (busy) {
+            await new Wpf.Ui.Controls.MessageBox { Owner = this, Title = "Update after this finishes",
+                Content = $"{release.Label} will be installed once the current scan or download finishes. Select Update again then.",
+                CloseButtonText = "OK" }.ShowDialogAsync();
+            return;
+        }
+        var confirm = new Wpf.Ui.Controls.MessageBox {
+            Owner = this, Title = $"Install {release.Label}?",
+            Content = $"The app downloads {release.Label} (about 150 MB), checks it, closes, swaps in the new version and reopens.\n\nYour cookies.txt and playlist folders are kept.",
+            PrimaryButtonText = "Update and restart", CloseButtonText = "Not now"
+        };
+        if (await confirm.ShowDialogAsync() != Wpf.Ui.Controls.MessageBoxResult.Primary) return;
+        if (busy) return;
+        updating = true;
+        SetBusy(true);
+        UpdateButton.IsEnabled = false;
+        try {
+            var progress = new Progress<double>(percent => {
+                UpdateButton.Content = $"Downloading {percent:0}%";
+                Progress.Value = percent;
+            });
+            StatusText.Text = $"Downloading {release.Label}…";
+            string package = await AppUpdates.PrepareAsync(release, folder, progress);
+            StatusText.Text = $"Installing {release.Label}. The app will reopen in a moment…";
+            AppUpdates.StartInstaller(package, folder);
+            busy = false;
+            Application.Current.Shutdown();
+        } catch (Exception error) {
+            try { Directory.Delete(Path.Combine(folder, AppUpdates.StagingFolderName), recursive: true); } catch (Exception) { }
+            StatusText.Text = "Update failed: " + error.Message;
+            UpdateButton.Content = $"Update to {release.Label}";
+            await new Wpf.Ui.Controls.MessageBox { Owner = this, Title = "Update failed",
+                Content = error.Message + "\n\nNothing was changed. You can also download the release from GitHub.",
+                PrimaryButtonText = "Open GitHub", CloseButtonText = "Close" }.ShowDialogAsync()
+                .ContinueWith(t => { if (t.Result == Wpf.Ui.Controls.MessageBoxResult.Primary) AppUpdates.OpenReleasePage(release.PageUrl); },
+                    TaskScheduler.FromCurrentSynchronizationContext());
+        } finally {
+            updating = false;
+            UpdateButton.IsEnabled = true;
+            if (busy) SetBusy(false);
+        }
     }
 
     private bool MatchesFilter(object item)
@@ -474,6 +571,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         pending.Clear();
         foreach (var song in songs.Where(s => s.IsSelected && s.Status != "Downloaded")) pending.Add(song.VideoId);
         pendingTotal = pending.Count;
+        var attempted = pending.ToHashSet();
         foreach (var song in songs.Where(s => pending.Contains(s.VideoId))) song.Status = "Queued";
         SearchInput.Clear();
         StatusFilter.SelectedIndex = 0;
@@ -488,6 +586,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         finally {
             SetBusy(false); view?.Refresh(); downloadView?.Refresh(); UpdateCounts();
             ShowCompletedDownloadFolder(downloadFolder);
+            var finished = songs.Where(s => attempted.Contains(s.VideoId)).DistinctBy(s => s.VideoId).ToList();
+            int downloaded = finished.Count(s => s.Status == "Downloaded"), failed = finished.Count(s => s.Status == "Failed");
+            string playlist = snapshot?.GetProperty("title").GetString() ?? "Playlist";
+            notifier.Notify(failed > 0 ? $"{playlist}: finished with failures" : $"{playlist}: download complete",
+                DownloadNotifier.Summary(downloaded, failed));
         }
     }
     private void SetSelection(bool selected)

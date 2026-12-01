@@ -18,6 +18,8 @@
      <StackPanel DockPanel.Dock="Bottom">
       <TextBlock Text="YOUR MUSIC. YOUR ORDER." FontSize="10" Foreground="#FF6666" Margin="0,0,0,8"/>
       <TextBlock Text="Sort your view.&#10;Keep your playlist order." FontSize="11" LineHeight="20" Style="{StaticResource Muted}"/>
+      <ui:Button x:Name="UpdateButton" Content="Check for updates" Click="CheckUpdates_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Foreground="White" FontSize="12" Padding="10,7" Margin="0,16,0,0" ToolTip="Check GitHub for a newer version"/>
+      <TextBlock x:Name="VersionText" Text="v0.0.0" FontSize="11" Margin="2,8,0,0" Style="{StaticResource Muted}" TextWrapping="Wrap" AutomationProperties.Name="App version"/>
      </StackPanel>
      <StackPanel>
       <ui:Button x:Name="PlaylistNav" Content="▤   Playlists" Click="Playlists_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Foreground="White" Appearance="Primary" Padding="14,12"/>
