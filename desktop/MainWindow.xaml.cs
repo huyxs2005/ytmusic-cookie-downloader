@@ -124,14 +124,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (updating) return;
         updating = true;
-        // The startup check keeps the window locked until it knows whether an update is required.
-        bool lockWindow = !userRequested && !busy;
-        if (lockWindow) SetBusy(true);
+        // The check runs in the background: the window stays usable and can be closed while it waits.
         UpdateButton.IsEnabled = false;
         UpdateButton.Content = "Checking…";
         UpdateRelease? install = null;
         try {
-            availableUpdate = await AppUpdates.FetchLatestAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            availableUpdate = await AppUpdates.FetchLatestAsync(timeout.Token);
             if (availableUpdate != null && AppUpdates.IsNewer(availableUpdate)) {
                 UpdateButton.Content = $"Update to {availableUpdate.Label}";
                 UpdateButton.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
@@ -149,15 +148,25 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         } finally {
             updating = false;
             UpdateButton.IsEnabled = true;
-            if (lockWindow) SetBusy(false);
         }
-        if (install != null) await InstallUpdateAsync(install, required: !userRequested);
+        if (install == null) return;
+        // A scan or download started while the check ran: require the update as soon as it finishes.
+        if (!userRequested && busy) deferredRequiredUpdate = install;
+        else await InstallUpdateAsync(install, required: !userRequested);
+    }
+    private UpdateRelease? deferredRequiredUpdate;
+    private void ShowDeferredRequiredUpdate()
+    {
+        if (deferredRequiredUpdate is not { } release || busy || updating) return;
+        deferredRequiredUpdate = null;
+        Dispatcher.BeginInvoke(new Action(async () => await InstallUpdateAsync(release, required: true)));
     }
     /// <summary>Installs <paramref name="release"/>. When <paramref name="required"/>, the only alternative is quitting the app.</summary>
     private async Task InstallUpdateAsync(UpdateRelease release, bool required = false)
     {
         string? folder = AppUpdates.InstallFolder;
         if (folder == null) { AppUpdates.OpenReleasePage(release.PageUrl); return; }
+        if (busy && required) { deferredRequiredUpdate = release; return; }
         if (busy) {
             await new Wpf.Ui.Controls.MessageBox { Owner = this, Title = "Update after this finishes",
                 Content = $"{release.Label} will be installed once the current scan or download finishes. Select Update again then.",
@@ -556,6 +565,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         DownloadButton.IsEnabled = !value && snapshot.HasValue && cookiesValid;
         RetryButton.IsEnabled = !value && cookiesValid && songs.Any(s => s.Status == "Failed");
         OpenDownloadFolderButton.IsEnabled = !value && completedDownloadFolder != null && Directory.Exists(completedDownloadFolder);
+        if (!value) ShowDeferredRequiredUpdate();
     }
     private void ShowCompletedDownloadFolder(string folder)
     {
